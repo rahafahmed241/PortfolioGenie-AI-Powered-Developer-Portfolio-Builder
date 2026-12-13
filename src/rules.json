@@ -1,0 +1,28 @@
+{
+  "collections": {
+    "gallery": {
+      "create": {
+        "by": "signed-in",
+        "in": "any"
+      }
+    },
+    "messages": {
+      "create": {
+        "by": "anyone",
+        "in": "@key:portfolio-contacts"
+      }
+    },
+    "profiles": {
+      "create": {
+        "by": "signed-in",
+        "in": "any"
+      },
+      "update": [
+        {
+          "by": "creator",
+          "fields": ["email", "handle", "displayName"]
+        }
+      ]
+    }
+  }
+}
