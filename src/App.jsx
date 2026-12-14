@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { HashRouter, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Compass, Home as HomeIcon, LayoutDashboard, LayoutGrid, Menu, Moon, ScanSearch, Sparkles, Sun, X,
+  Compass, Home as HomeIcon, LayoutDashboard, LayoutGrid, Menu, Moon, ScanSearch, ShieldCheck, Sparkles, Sun, X,
 } from 'lucide-react'
 import { ThemeProvider, useTheme } from './hooks/useTheme'
 import { ToastProvider } from './components/ui'
@@ -14,8 +14,10 @@ import Review from './pages/Review'
 import Dashboard from './pages/Dashboard'
 import Builder from './pages/Builder'
 import PublicPortfolio from './pages/PublicPortfolio'
+import Admin from './pages/Admin'
 import SignIn from './pages/SignIn'
 import { auth } from './lib/auth'
+import { useIsOwner } from './hooks/useOwner'
 import { openSignupsAsOwner } from './hooks/ownerSetup'
 import { clearDestination } from './hooks/intent'
 import { beginPageSession, shouldEndSessionOnLaunch, touchPageSession } from './hooks/sessionPrefs'
@@ -56,6 +58,14 @@ const NAV = [
   { to: '/review', label: 'Review', icon: ScanSearch },
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
 ]
+
+// Shown to the app owner only.
+const ADMIN_NAV = { to: '/admin', label: 'Admin', icon: ShieldCheck }
+
+function useNav() {
+  const owner = useIsOwner()
+  return owner ? [...NAV, ADMIN_NAV] : NAV
+}
 
 function Brand({ small }) {
   return (
@@ -100,6 +110,7 @@ function ThemeToggle() {
  * both animated; the body is scrollable when the list is taller than the screen.
  */
 function MobileMenu({ open, onClose }) {
+  const nav = useNav()
   const [user, setUser] = useState(() => auth.getCurrentUser())
   const navigate = useNavigate()
   const { pathname, search } = useLocation()
@@ -155,7 +166,7 @@ function MobileMenu({ open, onClose }) {
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3">
           <nav className="space-y-1">
-            {NAV.map(({ to, label, icon: Icon, end }) => (
+            {nav.map(({ to, label, icon: Icon, end }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -254,6 +265,7 @@ function ScrollReset({ scrollRef }) {
 }
 
 function Shell() {
+  const nav = useNav()
   const scrollRef = useRef(null)
   const { pathname } = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -292,7 +304,7 @@ function Shell() {
       {/* desktop sidebar */}
       <aside className="hidden md:flex md:w-[248px] shrink-0 flex-col gap-1 p-4 border-r hairline" style={{ background: 'var(--surface)' }}>
         <div className="px-2 py-3 mb-2"><Brand /></div>
-        {NAV.map(({ to, label, icon: Icon, end }) => (
+        {nav.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
@@ -365,6 +377,7 @@ function Shell() {
             <Route path="/explore" element={<Explore />} />
             <Route path="/review" element={<Review />} />
             <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
             <Route path="/p/:slug" element={<PublicPortfolio />} />
             <Route path="*" element={<Home />} />
           </Routes>

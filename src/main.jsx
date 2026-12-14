@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import './index.css'
+import { loadSiteTemplates } from './lib/siteTemplates'
 
 class ErrorBoundary extends React.Component {
   state = { error: null }
@@ -35,10 +36,22 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </React.StrictMode>,
-)
+function mount() {
+  ReactDOM.createRoot(document.getElementById('root')).render(
+    <React.StrictMode>
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
+    </React.StrictMode>,
+  )
+}
+
+// The owner's template choices (hidden / featured / custom) are applied before the
+// first render, so every page shows the same template list from the start.
+// A shared portfolio link (#/p/...) shows no templates, so it never waits.
+if (window.location.hash.startsWith('#/p/')) {
+  loadSiteTemplates().catch(() => {})
+  mount()
+} else {
+  loadSiteTemplates().catch(() => {}).finally(mount)
+}

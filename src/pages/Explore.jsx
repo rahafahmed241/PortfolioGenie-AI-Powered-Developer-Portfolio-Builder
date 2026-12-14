@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowUpRight, Compass, ExternalLink, FileText, Mail, Plus, Search, Send } from 'lucide-react'
+import { ArrowUpRight, Compass, ExternalLink, FileText, Mail, Plus, Search, Send, Star } from 'lucide-react'
 import PortfolioPreview, { PreviewFrame } from '../components/PortfolioPreview'
 import { Button, Empty, Field, Modal, SectionHead, Skeleton, Spinner, useToast } from '../components/ui'
 import { LEVELS, SPECIALTIES } from '../data/templates'
@@ -26,7 +26,7 @@ export default function Explore() {
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return (rows || [])
-      .filter((r) => r.listed)
+      .filter((r) => r.listed && !r.adminHidden)
       .filter((r) => specialty === 'all' || r.specialty === specialty)
       .filter((r) => level === 'all' || r.level === level)
       .filter((r) => {
@@ -37,6 +37,8 @@ export default function Explore() {
           .toLowerCase()
           .includes(needle)
       })
+      // Featured by the site owner come first; the rest keep the newest-first order.
+      .sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0))
   }, [rows, q, specialty, level])
 
   return (
@@ -105,6 +107,11 @@ export default function Explore() {
                   <span className="absolute inset-0 grid place-items-center opacity-0 group-hover:opacity-100 transition" style={{ background: 'rgba(0,0,0,.3)' }}>
                     <span className="chip !bg-white !text-black"><ArrowUpRight size={13} /> Open portfolio</span>
                   </span>
+                  {r.featured && (
+                    <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold shadow-sm" style={{ background: '#FACC15', color: '#1a1400' }}>
+                      <Star size={10} fill="currentColor" /> Featured
+                    </span>
+                  )}
                 </button>
               ) : (
                 <a

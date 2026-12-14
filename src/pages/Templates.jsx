@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowRight, Eye, FileText, Globe, Info, LayoutGrid, Maximize2, Monitor, Smartphone,
-  Sparkles, X,
+  Sparkles, Star, X,
 } from 'lucide-react'
 import PortfolioPreview, { PreviewFrame } from '../components/PortfolioPreview'
 import PremiumPortfolio from '../components/premium/PremiumPortfolio'
@@ -223,6 +223,14 @@ export default function Templates() {
                         title="A premium, immersive website with section navigation and rich animation"
                       >
                         <Sparkles size={10} /> Live Site
+                      </span>
+                    )}
+                    {t.featured && (
+                      <span
+                        className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold shadow-sm"
+                        style={{ background: '#FACC15', color: '#1a1400' }}
+                      >
+                        <Star size={10} fill="currentColor" /> Featured
                       </span>
                     )}
                     <span
