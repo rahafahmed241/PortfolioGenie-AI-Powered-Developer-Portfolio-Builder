@@ -19,6 +19,10 @@
     },
     "api/admin.js": {
       "maxDuration": 30
+    },
+    "api/page.js": {
+      "maxDuration": 60,
+      "memory": 2048
     }
   }
 }

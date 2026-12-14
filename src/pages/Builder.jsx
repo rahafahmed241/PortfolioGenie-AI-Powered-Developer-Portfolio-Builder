@@ -11,6 +11,7 @@ import { Button, Field, Modal, Segmented, Spinner, useToast } from '../component
 import ContentStep from '../components/builder/ContentStep'
 import BrandingStep from '../components/builder/BrandingStep'
 import AssistantPanel from '../components/builder/AssistantPanel'
+import { PENDING_FIX_KEY, applyChanges } from '../lib/reviewFixes'
 import QRPanel, { publicUrlFor } from '../components/QRPanel'
 import { PdfSheets } from '../components/pdf/sheets'
 import { PdfTemplateGallery, PdfImagesCard, PDF_SAMPLE } from '../components/pdf/PdfGallery'
@@ -135,7 +136,28 @@ export default function Builder() {
         if (id) {
           const row = await db.get('portfolios', id).catch(() => null)
           if (row && alive) {
-            setState({ draft: alignWebTypeToLayout(draftFromRow(row)), past: [], future: [] })
+            const loadedDraft = alignWebTypeToLayout(draftFromRow(row))
+            // Back from Review → "Fix it for me": apply the edits the person ticked.
+            // The untouched version stays one Undo away.
+            let pending = null
+            if (params.get('fix')) {
+              try { pending = JSON.parse(localStorage.getItem(PENDING_FIX_KEY) || 'null') } catch { pending = null }
+              localStorage.removeItem(PENDING_FIX_KEY)
+            }
+            const design = pending?.design || {}
+            const designCount = (design.layout ? 1 : 0) + (design.colors ? 1 : 0)
+            if (pending && pending.portfolioId === id && (pending.changes?.length || designCount)) {
+              let fixed = { ...loadedDraft, data: applyChanges(loadedDraft.data, pending.changes || []) }
+              if (design.layout) fixed.layout = design.layout
+              if (design.colors) fixed.colors = { ...fixed.colors, ...design.colors }
+              fixed = alignWebTypeToLayout(fixed)
+              setState({ draft: fixed, past: [loadedDraft], future: [] })
+              setStep(pending.changes?.length ? 3 : designCount && design.layout ? 1 : 2)
+              const n = (pending.changes?.length || 0) + designCount
+              toast(`${n} improvement${n === 1 ? '' : 's'} applied — Undo puts ${n === 1 ? 'it' : 'them'} back. Your live site changes when you publish.`, 'success')
+            } else {
+              setState({ draft: loadedDraft, past: [], future: [] })
+            }
             setLoaded(true)
             return
           }

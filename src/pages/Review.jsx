@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle, ArrowRight, CheckCircle2, ClipboardPaste, Copy, Download, FileText, Link2,
-  MinusCircle, RefreshCw, ScanSearch, Upload, Wand2,
+  Globe, MinusCircle, RefreshCw, ScanSearch, Upload, Wand2,
 } from 'lucide-react'
 import { Button, Field, ScoreRing, SectionHead, Segmented, Spinner, useToast } from '../components/ui'
 import { ai } from '../lib/ai'
@@ -11,17 +11,19 @@ import { docs } from '../lib/docs'
 import { download } from '../lib/download'
 import { auth } from '../lib/auth'
 import { useRequireAuth } from '../hooks/useRequireAuth'
+import { apiFetch } from '../lib/supabase'
+import FixModal from '../components/review/FixModal'
 
 const CRITERIA = [
-  { key: 'content', label: 'Content quality', weight: 18, hint: 'Specific, credible, free of filler' },
-  { key: 'about', label: 'About me', weight: 14, hint: 'Who you are, what you build, why' },
-  { key: 'projects', label: 'Project presentation', weight: 18, hint: 'Problem, stack, outcome' },
-  { key: 'design', label: 'Design & visual hierarchy', weight: 12, hint: 'Needs the rendered page' },
-  { key: 'readability', label: 'Readability', weight: 10, hint: 'Sentence length, scanning, structure' },
-  { key: 'completeness', label: 'Completeness', weight: 10, hint: 'Contact info, links, gaps' },
-  { key: 'responsiveness', label: 'Responsiveness', weight: 6, hint: 'Needs the live page on devices' },
-  { key: 'accessibility', label: 'Accessibility', weight: 6, hint: 'Needs the markup and DOM' },
-  { key: 'performance', label: 'Performance', weight: 6, hint: 'Needs the live page to measure' },
+  { key: 'content', label: 'Content quality', weight: 18, hint: 'Specific, credible, free of filler', basis: 'Evidence over claims · plain-language writing' },
+  { key: 'about', label: 'About me', weight: 14, hint: 'Who you are, what you build, why', basis: 'Role + focus + proof in the first lines' },
+  { key: 'projects', label: 'Project presentation', weight: 18, hint: 'Problem, stack, outcome', basis: 'STAR / CAR: problem → action → result' },
+  { key: 'design', label: 'Design & visual hierarchy', weight: 12, hint: 'Needs the rendered page', basis: 'Nielsen’s heuristics · visual hierarchy · consistency' },
+  { key: 'readability', label: 'Readability', weight: 10, hint: 'Sentence length, scanning, structure', basis: 'Sentence length · Flesch score · F-pattern scanning' },
+  { key: 'completeness', label: 'Completeness', weight: 10, hint: 'Contact info, links, gaps', basis: 'What recruiters look for first' },
+  { key: 'responsiveness', label: 'Responsiveness', weight: 6, hint: 'Needs the live page on devices', basis: 'WCAG 2.2 · 1.4.10 Reflow · phone layout' },
+  { key: 'accessibility', label: 'Accessibility', weight: 6, hint: 'Needs the markup and DOM', basis: 'WCAG 2.2 level AA' },
+  { key: 'performance', label: 'Performance', weight: 6, hint: 'Needs the live page to measure', basis: 'Google Core Web Vitals' },
 ]
 
 const LAST_KEY = 'pg:lastReview'
@@ -52,11 +54,77 @@ function whenLabel(iso) {
   }
 }
 
+/**
+ * Readability numbers measured from the text itself, so the reviewer cites them
+ * instead of estimating. Flesch Reading Ease only applies to English.
+ */
+function readabilityStats(raw) {
+  const text = String(raw || '').replace(/https?:\/\/\S+/g, ' ')
+  const sentences = text.split(/(?<=[.!?؟])\s+|\n+/).map((x) => x.trim()).filter((x) => x.split(/\s+/).length >= 3)
+  const words = text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w))
+  if (sentences.length < 2 || words.length < 30) return null
+  const lens = sentences.map((x) => x.split(/\s+/).length)
+  const avg = lens.reduce((a, b) => a + b, 0) / lens.length
+  const long = lens.filter((n) => n > 25).length
+  const latin = (text.match(/[a-z]/gi) || []).length > (text.match(/[\u0600-\u06FF]/g) || []).length
+  let flesch = null
+  if (latin) {
+    const syl = (w) => {
+      const x = w.toLowerCase().replace(/[^a-z]/g, '')
+      if (!x) return 0
+      if (x.length <= 3) return 1
+      const m = x.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').replace(/^y/, '').match(/[aeiouy]{1,2}/g)
+      return Math.max(1, m ? m.length : 1)
+    }
+    const syllables = words.reduce((a, w) => a + syl(w), 0)
+    flesch = Math.round(206.835 - 1.015 * (words.length / sentences.length) - 84.6 * (syllables / words.length))
+  }
+  return { words: words.length, sentences: sentences.length, avgWords: Math.round(avg * 10) / 10, longSentences: long, flesch }
+}
+
+function readabilityLine(stats) {
+  if (!stats) return ''
+  return `MEASURED READABILITY: ${stats.words} words in ${stats.sentences} sentences; average ${stats.avgWords} words per sentence; ${stats.longSentences} sentences longer than 25 words${stats.flesch !== null ? `; Flesch Reading Ease ${stats.flesch}` : ' (Flesch not applicable to this language)'}.`
+}
+
+/** A PortfolioGenie link on this site (…/#/p/<slug>) — the slug, or ''. */
+function ownSlugOf(link) {
+  try {
+    const u = new URL(/^https?:\/\//i.test(link) ? link : `https://${link}`)
+    if (u.host !== window.location.host) return ''
+    const m = u.hash.match(/^#\/p\/([^/?#]+)/)
+    return m ? decodeURIComponent(m[1]) : ''
+  } catch {
+    return ''
+  }
+}
+
+/** What the page reader found, as text the reviewer can read and cite. */
+function pageToText(page) {
+  const c = page.checks || {}
+  const lines = [
+    `WEBSITE: ${page.finalUrl || page.url}`,
+    page.title && `TITLE: ${page.title}`,
+    page.description && `META DESCRIPTION: ${page.description}`,
+    page.headings?.length && `HEADINGS:\n${page.headings.join('\n')}`,
+    page.links?.length && `LINKS:\n${page.links.slice(0, 40).map((l) => `${l.text || '(no text)'} -> ${l.href}`).join('\n')}`,
+    `MEASURED ON THE LIVE PAGE (one load from a server, not a full audit):
+- load time ~${c.loadSeconds}s, ${c.requests} requests${c.transferKB ? `, ~${c.transferKB} KB transferred` : ''}, HTTPS: ${c.https ? 'yes' : 'no'}
+- viewport meta tag: ${c.viewportMeta ? 'yes' : 'no'}; sideways scrolling on a 390px phone: ${c.horizontalScrollPhone ? 'yes' : 'no'}; on desktop: ${c.horizontalScrollDesktop ? 'yes' : 'no'}
+- h1 headings: ${c.h1Count}; landmarks: ${(c.landmarks || []).join(', ') || 'none'}; page language set: ${page.lang ? page.lang : 'no'}
+- images: ${c.images}, without alt text: ${c.imagesWithoutAlt}; buttons without an accessible name: ${c.buttonsWithoutName}; form fields without a label: ${c.inputsWithoutLabel}
+- text contrast (WCAG 1.4.3): ${c.contrastChecked ?? 0} text elements checked, ${c.contrastFailures ?? 0} below the minimum${c.contrastExamples?.length ? ` (e.g. ${c.contrastExamples.map((e) => `"${e.text}" ${e.ratio}:1`).join('; ')})` : ''}; smallest body font: ${c.smallestFontPx ?? '?'}px
+- Core Web Vitals (lab, one load): FCP ${c.fcpMs ? `${(c.fcpMs / 1000).toFixed(1)}s` : 'n/a'}, LCP ${c.lcpMs ? `${(c.lcpMs / 1000).toFixed(1)}s` : 'n/a'}, CLS ${c.cls ?? 'n/a'}`,
+    `PAGE TEXT:\n${page.text}`,
+  ]
+  return lines.filter(Boolean).join('\n\n')
+}
+
 export default function Review() {
   const navigate = useNavigate()
   const toast = useToast()
   const requireAuth = useRequireAuth()
-  const [mode, setMode] = useState('text')
+  const [mode, setMode] = useState('url')
   const [text, setText] = useState('')
   const [url, setUrl] = useState('')
   const [pdf, setPdf] = useState(null)
@@ -69,6 +137,8 @@ export default function Review() {
   const [lastSaved, setLastSaved] = useState(null)
   const [compareBase, setCompareBase] = useState(null)
   const [fixing, setFixing] = useState(false)
+  const [fixOpen, setFixOpen] = useState(false)
+  const [showPaste, setShowPaste] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [copied, setCopied] = useState(false)
   const [showAll, setShowAll] = useState(false)
@@ -143,10 +213,14 @@ export default function Review() {
     setError('')
     let sourceText = text
     let pdfUrl = ''
+    let shots = []
+    let kind = mode === 'pdf' ? 'pdf' : 'text'
     if (mode === 'pdf') {
       if (!pdf) return setError('Choose a PDF first.')
+    } else if (mode === 'url') {
+      if (!url.trim() && !text.trim()) return setError('Paste your website link first.')
     } else if (!text.trim()) {
-      return setError(mode === 'url' ? 'Paste the page text first — see the note above the box.' : 'Paste your portfolio text first.')
+      return setError('Paste your portfolio text first.')
     }
 
     setBusy(true)
@@ -157,10 +231,26 @@ export default function Review() {
         const up = await storage.upload(pdf, pdf.name)
         pdfUrl = up.url
         setStage('Reading and scoring…')
-        res = await ai.run(buildPrompt('the attached portfolio PDF'), { pdfs: [pdfUrl], json: true })
+        res = await ai.run(buildPrompt('the attached portfolio PDF', { pdf: true }), { pdfs: [pdfUrl], json: true })
+      } else if (mode === 'url' && url.trim() && !(showPaste && text.trim())) {
+        setStage('Opening your site like a visitor would…')
+        let page
+        try {
+          page = await apiFetch('/api/page', { url: url.trim() }, { timeoutMs: 90_000 })
+        } catch (e) {
+          setShowPaste(true)
+          setError(`${e?.message || 'The site could not be opened.'} You can paste the page text below instead.`)
+          return
+        }
+        sourceText = `${pageToText(page)}\n\n${readabilityLine(readabilityStats(page.text))}`
+        shots = [page.shots?.desktop, page.shots?.mobile].filter(Boolean)
+        kind = 'live'
+        setStage('Reading and scoring…')
+        res = await ai.run(buildPrompt(sourceText.slice(0, 18000), { live: true, shots: shots.length }), { images: shots, json: true })
       } else {
         setStage('Scoring your content…')
-        res = await ai.run(buildPrompt(sourceText.slice(0, 14000)), { json: true })
+        const stats = readabilityLine(readabilityStats(sourceText))
+        res = await ai.run(buildPrompt(`${sourceText.slice(0, 14000)}${stats ? `\n\n${stats}` : ''}`), { json: true })
       }
       const json = res.json
       if (!json || !Array.isArray(json.scores)) throw new Error('shape')
@@ -176,11 +266,18 @@ export default function Review() {
       const payload = {
         at: new Date().toISOString(),
         source: mode === 'pdf' ? 'PDF upload' : mode === 'url' ? `Link: ${url || 'pasted text'}` : 'Pasted text',
+        url: mode === 'url' ? url.trim() : '',
+        ownSlug: mode === 'url' ? ownSlugOf(url.trim()) : '',
+        shots,
         scores: normalised,
         summary: json.summary || '',
         strengths: Array.isArray(json.strengths) ? json.strengths.slice(0, 6) : [],
         weaknesses: Array.isArray(json.weaknesses) ? json.weaknesses.slice(0, 6) : [],
         suggestions: Array.isArray(json.suggestions) ? json.suggestions.slice(0, 6) : [],
+        lineEdits: Array.isArray(json.lineEdits)
+          ? json.lineEdits.filter((e) => e && e.quote && e.rewrite && e.quote.trim() !== e.rewrite.trim()).slice(0, 10)
+          : [],
+        kind,
         overall: json.overall || null,
         text: sourceText.slice(0, 12000),
       }
@@ -243,14 +340,24 @@ export default function Review() {
     }
   }
 
-  async function fixIt() {
+  function fixIt() {
     if (!result) return
     // Fix It For Me writes into the builder, so it needs an account first. The
     // review itself is parked across the round trip, not thrown away.
     if (!auth.isAuthenticated()) {
       try { sessionStorage.setItem(REVIEW_KEEP, JSON.stringify(result)) } catch {}
-      toast('Create an account to import these improvements — your review is kept.', 'error')
+      toast('Log in to apply these improvements — your review is kept.', 'error')
       requireAuth('/review')
+      return
+    }
+    setFixOpen(true)
+  }
+
+  /** Starts a NEW portfolio from the reviewed text (when there is none to improve). */
+  async function startNewFromReview() {
+    if (!result) return
+    if (!result.text) {
+      toast('This review has no text to import — start a portfolio in the builder instead.', 'error')
       return
     }
     setFixing(true)
@@ -276,6 +383,7 @@ Return JSON:
         testimonials: [],
       }
       localStorage.setItem('pg:fixit', JSON.stringify({ data, from: result.at }))
+      setFixOpen(false)
       toast('Content imported — review every line before publishing', 'success')
       navigate('/build?fix=1')
     } catch (e) {
@@ -293,7 +401,7 @@ Return JSON:
       <SectionHead
         eyebrow="Portfolio review"
         title="Score what a recruiter actually sees"
-        body="Upload a PDF or paste your page text. Only what can genuinely be checked is scored — the rest is marked as not analysed instead of guessed."
+        body="Paste your website link, upload a PDF or paste your text. Only what can genuinely be checked is scored — the rest is marked as not analysed instead of guessed."
       />
 
       {!result && (
@@ -302,9 +410,9 @@ Return JSON:
             value={mode}
             onChange={changeMode}
             options={[
-              { value: 'text', label: 'Paste text' },
-              { value: 'pdf', label: 'Upload PDF' },
               { value: 'url', label: 'Website link' },
+              { value: 'pdf', label: 'Upload PDF' },
+              { value: 'text', label: 'Paste text' },
             ]}
           />
 
@@ -344,37 +452,45 @@ Return JSON:
 
             {mode === 'url' && (
               <>
-                <Field label="Portfolio URL">
+                <Field label="Portfolio link">
                   <div className="relative">
                     <Link2 size={15} className="absolute left-3 top-1/2 -translate-y-1/2 muted" />
                     <input
                       className="input !pl-9"
                       value={url}
-                      onChange={(e) => setUrl(e.target.value)}
+                      onChange={(e) => { setUrl(e.target.value); setError('') }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); analyse() } }}
                       placeholder="https://yoursite.dev"
                       inputMode="url"
                       autoCapitalize="none"
                       autoCorrect="off"
+                      dir="ltr"
                     />
                   </div>
                 </Field>
                 <div className="mt-3 rounded-2xl p-3.5 text-[12.5px] leading-relaxed flex gap-2.5"
-                     style={{ background: 'var(--surface-2)', border: '1px dashed var(--line-strong)' }}>
-                  <AlertTriangle size={15} className="shrink-0 mt-0.5" style={{ color: 'var(--warn-ink)' }} />
+                     style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}>
+                  <Globe size={15} className="shrink-0 mt-0.5" style={{ color: 'rgb(var(--color-primary))' }} />
                   <span>
-                    A live site cannot be opened automatically from here, so nothing would actually be reviewed if we
-                    pretended to score it. Open the link, press <strong>Ctrl/Cmd + A</strong> then <strong>Ctrl/Cmd + C</strong>,
-                    and paste the page into the box below — that is exactly what gets analysed.
+                    We open your site the way a visitor would — React and other app sites included — read every section,
+                    check its links, speed and basic accessibility, and look at it on a laptop and a phone. Works with
+                    PortfolioGenie links too.
                   </span>
                 </div>
-                <Field label="Page text" className="mt-3">
-                  <textarea
-                    className="input min-h-[180px] leading-relaxed text-[13px]"
-                    value={text}
-                    onChange={(e) => setText(e.target.value)}
-                    placeholder="Paste the page content here…"
-                  />
-                </Field>
+                {!showPaste ? (
+                  <button onClick={() => setShowPaste(true)} className="text-[11.5px] muted underline underline-offset-2 mt-2.5">
+                    Site behind a login? Paste its text instead
+                  </button>
+                ) : (
+                  <Field label="Page text (used instead of opening the link)" className="mt-3">
+                    <textarea
+                      className="input min-h-[160px] leading-relaxed text-[13px]"
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                      placeholder="Open the site, press Ctrl/Cmd + A, then Ctrl/Cmd + C, and paste here…"
+                    />
+                  </Field>
+                )}
               </>
             )}
 
@@ -466,7 +582,7 @@ Return JSON:
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2 mt-3">
-                  <Button onClick={fixIt} loading={fixing}>
+                  <Button onClick={fixIt}>
                     <Wand2 size={15} /> Fix it for me
                   </Button>
                   <Button variant="soft" onClick={() => { setResult(null); setText(''); setCompareBase(lastSaved) }}>
@@ -515,6 +631,7 @@ Return JSON:
                       <div className="h-full rounded-full transition-all duration-700" style={{ width: `${s.analyzed ? pct : 0}%`, background: color }} />
                     </div>
                     {s.note && <p className="text-[11.5px] muted mt-1 leading-relaxed">{s.note}</p>}
+                    {c?.basis && <p className="text-[10.5px] muted mt-0.5 opacity-80">Based on: {c.basis}</p>}
                   </div>
                 )
               })}
@@ -525,7 +642,11 @@ Return JSON:
                 <AlertTriangle size={14} className="shrink-0 mt-0.5" style={{ color: 'var(--warn-ink)' }} />
                 <span>
                   <strong>{skipped.map((s) => labelOf(s.key)).join(', ')}</strong> could not be
-                  checked — {mode === 'pdf' ? 'a PDF gives us text, not the rendered layout or the browser' : 'text alone does not show layout, breakpoints or runtime speed'}.
+                  checked — {result.kind === 'pdf'
+                    ? 'a PDF has no browser, screen sizes or loading speed to measure'
+                    : result.kind === 'live'
+                      ? 'the page did not give enough evidence for them'
+                      : 'text alone does not show layout, breakpoints or runtime speed'}.
                   Those weights are left out of the score instead of being guessed.
                 </span>
               </div>
@@ -598,13 +719,13 @@ Return JSON:
                           {s.before && (
                             <div className="rounded-xl p-2.5 text-[12px] leading-relaxed" style={{ background: 'var(--surface)' }}>
                               <div className="text-[10px] font-bold uppercase tracking-wider muted mb-1">Before</div>
-                              {s.before}
+                              <p dir="auto">{s.before}</p>
                             </div>
                           )}
                           {s.after && (
                             <div className="rounded-xl p-2.5 text-[12px] leading-relaxed" style={{ background: 'rgb(var(--color-primary) / 0.08)' }}>
                               <div className="text-[10px] font-bold uppercase tracking-wider mb-1" style={{ color: 'rgb(var(--color-primary))' }}>After</div>
-                              {s.after}
+                              <p dir="auto">{s.after}</p>
                             </div>
                           )}
                         </div>
@@ -616,8 +737,37 @@ Return JSON:
             </div>
           )}
 
+          {!!result.lineEdits?.length && (
+            <div className="card p-4 md:p-6">
+              <h3 className="font-semibold text-[15px] mb-1">Sentence by sentence</h3>
+              <p className="text-[12px] muted mb-4">Your own sentences, rewritten to read stronger — same facts, nothing invented.</p>
+              <div className="space-y-3">
+                {result.lineEdits.map((e, i) => (
+                  <div key={i} className="rounded-2xl p-3.5" style={{ border: '1px solid var(--line)' }}>
+                    <div className="grid sm:grid-cols-2 gap-2">
+                      <div className="rounded-xl p-2.5 text-[12.5px] leading-relaxed" style={{ background: 'var(--surface-2)' }}>
+                        <div className="text-[10px] font-bold uppercase tracking-wider muted mb-1">You wrote</div>
+                        <p dir="auto" className="line-through decoration-1 opacity-80">{e.quote}</p>
+                      </div>
+                      <div className="rounded-xl p-2.5 text-[12.5px] leading-relaxed" style={{ background: 'rgb(var(--color-primary) / 0.08)' }}>
+                        <div className="text-[10px] font-bold uppercase tracking-wider mb-1" style={{ color: 'rgb(var(--color-primary))' }}>Stronger</div>
+                        <p dir="auto">{e.rewrite}</p>
+                      </div>
+                    </div>
+                    {(e.reason || e.principle) && (
+                      <p className="text-[11.5px] muted mt-2 leading-relaxed">
+                        {e.principle && <span className="chip !text-[10px] !py-0.5 mr-1.5 align-middle">{e.principle}</span>}
+                        {e.reason}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2 pb-4">
-            <Button onClick={fixIt} loading={fixing}><Wand2 size={15} /> Import into the builder</Button>
+            <Button onClick={fixIt}><Wand2 size={15} /> Apply these fixes to my portfolio</Button>
             <Button variant="ghost" onClick={() => { setResult(null); setText(''); setPdf(null); setCompareBase(lastSaved) }}>
               Score another <ArrowRight size={14} />
             </Button>
@@ -633,6 +783,13 @@ Return JSON:
           )}
         </div>
       )}
+      <FixModal
+        open={fixOpen}
+        onClose={() => setFixOpen(false)}
+        review={result}
+        onStartNew={startNewFromReview}
+        startingNew={fixing}
+      />
     </div>
   )
 }
@@ -698,38 +855,55 @@ function reportSpec(result, weighted, analysedCount) {
       if (s.after) sections.push({ type: 'paragraph', text: `After: ${s.after}` })
     }
   }
+  if (result.lineEdits?.length) {
+    sections.push({ type: 'heading', text: 'Sentence by sentence' })
+    for (const e of result.lineEdits) {
+      sections.push({ type: 'paragraph', text: `You wrote: ${e.quote}` })
+      sections.push({ type: 'callout', title: e.principle ? `${e.principle}:` : 'Stronger:', text: e.rewrite })
+      if (e.reason) sections.push({ type: 'paragraph', text: e.reason })
+    }
+  }
 
   return { title: 'Portfolio review', footer: { pageNumbers: true }, pages: [{ sections }] }
 }
 
-function buildPrompt(source) {
-  return `You are reviewing a software developer's portfolio the way a hiring manager would.
+function buildPrompt(source, { live = false, shots = 0, pdf = false } = {}) {
+  const evidence = live
+    ? `The content was captured from the LIVE website${shots ? ` and ${shots === 2 ? 'two screenshots are attached — the first at laptop width (1280px), the second on a phone (390px)' : 'a screenshot is attached'}` : ''}, with the measurements listed. Judge design from the screenshot(s)${shots ? '' : ' (none came through — set design analyzed: false)'}, responsiveness from the phone view and the reflow measurements, accessibility only from what was measured (say it is a partial automated check), performance from the lab Core Web Vitals (say it is one load).`
+    : pdf
+      ? 'The portfolio is the attached PDF. You can see its pages: judge content AND the visual design of the document (layout, typography, hierarchy, whitespace, contrast). A PDF has no browser: set responsiveness and performance to analyzed: false. Accessibility: only judge what is visible (contrast, font size, reading order) and say it is partial.'
+      : 'Only text is available. Set "analyzed": false for design, responsiveness, accessibility and performance unless the text itself contains real evidence (e.g. stated Lighthouse scores).'
+  return `You are a senior technical recruiter and a UX/accessibility reviewer scoring a software developer's portfolio. Be specific, fair and strict — the way a hiring manager reads it.
 
-PORTFOLIO CONTENT:
+PORTFOLIO:
 """
 ${source}
 """
 
-Score each of these nine criteria from 0 to 100. Set "analyzed": false for any criterion that cannot be judged from TEXT ALONE — do not guess a score for it. (Design/visual hierarchy, responsiveness, accessibility and performance generally cannot be judged from text; only mark them analyzed if the evidence is genuinely there in the text, e.g. explicit Lighthouse scores or described responsive behaviour.)
+EVIDENCE: ${evidence}
 
-- "content": specificity and credibility of the writing overall; filler and buzzwords cost points
-- "about": the About Me section — who they are, what they build, evidence
-- "projects": how projects are presented — problem, stack, outcome, links
-- "design": visual hierarchy and layout quality
-- "readability": sentence length, scanning, structure, headings
-- "completeness": contact info, links, gaps, missing sections
-- "responsiveness": evidence the layout adapts across devices
-- "accessibility": evidence of semantics, contrast, keyboard support
-- "performance": evidence of real performance figures
+Score each criterion 0–100 against these recognised standards. Use the measured numbers when given; never invent a measurement.
+- "content": specific, credible evidence over claims (tools, scope, results that are actually stated); no filler, clichés or buzzwords ("passionate", "hard-working"); consistent tense and voice.
+- "about": in the first 2–3 lines a reader learns the role, the focus/stack and one proof point. Recruiters skim a first screen in seconds, so the opening has to carry it.
+- "projects": each project follows STAR / CAR (context or problem → what they did and with which stack → result). Results should be measurable where the text gives the numbers (Google's "accomplished X, measured by Y, by doing Z"). Links to code or a live demo count.
+- "design": Nielsen's usability heuristics (consistency, recognition over recall, aesthetic and minimalist design), clear visual hierarchy, scannable F-pattern layout, sensible whitespace and type scale.
+- "readability": plain-language guidance — average sentence about 15–20 words, few sentences over 25 words, Flesch Reading Ease of 60+ for English, short paragraphs, descriptive headings, front-loaded sentences.
+- "completeness": name and role, contact (email), GitHub and LinkedIn, projects with links, skills, experience or education, a clear call to action.
+- "responsiveness": WCAG 2.2 SC 1.4.10 Reflow (no sideways scrolling at narrow widths), viewport meta tag, readable text and tap targets on a phone.
+- "accessibility": WCAG 2.2 level AA — 1.4.3 contrast 4.5:1 (3:1 for large text), 1.1.1 text alternatives, 4.1.2 name/role/value for controls, 3.3.2 labels, 3.1.1 page language, 1.3.1 headings and landmarks.
+- "performance": Google Core Web Vitals thresholds — LCP ≤ 2.5s good / > 4s poor, CLS ≤ 0.1 good / > 0.25 poor, FCP ≤ 1.8s good; page weight and request count.
+
+For every score, the note (one sentence) must name the concrete reason AND the standard it comes from, e.g. "LCP 3.4s is above the 2.5s Core Web Vitals target." Set "analyzed": false when the evidence is not there.
 
 Also produce:
 - "summary": 2 sentences, direct, no flattery.
 - "strengths": up to 5 short bullets, each citing something actually present.
-- "weaknesses": up to 5 short bullets.
-- "suggestions": up to 5 fixes, ordered by impact. Each: { "priority": "high"|"medium"|"low", "title": "...", "why": "...", "before": "a short quote or paraphrase of the current text", "after": "a rewrite that uses only facts already in the portfolio" }.
-- "overall": your own overall impression in one sentence.
+- "weaknesses": up to 5 short bullets, each naming the standard it breaks.
+- "suggestions": up to 6 fixes ordered by impact. Each: { "priority": "high"|"medium"|"low", "title": "...", "why": "the reason, citing the standard", "before": "short quote of the current text, if any", "after": "a rewrite using only facts already in the portfolio" }.
+- "lineEdits": up to 8 sentence-level rewrites of real sentences from the portfolio — the weakest first. Each: { "quote": "the exact sentence as written", "rewrite": "a stronger version with the SAME facts", "reason": "why it reads better", "principle": "short name, e.g. Active voice, Lead with impact, STAR, Plain language, Cut filler, Specific over vague" }. Keep the original language of each sentence.
+- "overall": your overall impression in one sentence.
 
-Never invent employers, metrics, technologies or achievements. If the portfolio is too thin to judge something, say so in the note instead of filling it in.
+Never invent employers, metrics, technologies, users or achievements. When a fix needs a number the portfolio does not have, say "add the real number" instead of making one up. Write the review in English, but quote and rewrite the portfolio's sentences in their own language.
 
-Return JSON: { "scores": [ { "key": "...", "score": 0, "analyzed": true, "note": "one sentence" } ], "summary": "", "strengths": [], "weaknesses": [], "suggestions": [], "overall": "" }`
+Return JSON: { "scores": [ { "key": "...", "score": 0, "analyzed": true, "note": "..." } ], "summary": "", "strengths": [], "weaknesses": [], "suggestions": [], "lineEdits": [], "overall": "" }`
 }
