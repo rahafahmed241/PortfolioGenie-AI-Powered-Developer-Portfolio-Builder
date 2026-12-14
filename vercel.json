@@ -4,9 +4,21 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/ai.js": { "maxDuration": 120 },
-    "api/pdf.js": { "maxDuration": 60, "memory": 2048 },
-    "api/team.js": { "maxDuration": 30 },
-    "api/email.js": { "maxDuration": 15 }
+    "api/ai.js": {
+      "maxDuration": 120
+    },
+    "api/pdf.js": {
+      "maxDuration": 60,
+      "memory": 2048
+    },
+    "api/team.js": {
+      "maxDuration": 30
+    },
+    "api/email.js": {
+      "maxDuration": 15
+    },
+    "api/admin.js": {
+      "maxDuration": 30
+    }
   }
 }
