@@ -129,7 +129,10 @@ export async function sendMessage({ conversationId, portfolio, visitor, author, 
         body: lines.join('\n'),
       })
     } catch (err) {
-      emailError = (err && (err.code || err.message)) || 'EMAIL_FAILED'
+      // No email service on this server: the message is saved, nothing to report.
+      if (!(err && err.code === 'EMAIL_NOT_CONFIGURED')) {
+        emailError = (err && (err.code || err.message)) || 'EMAIL_FAILED'
+      }
     }
   }
 
