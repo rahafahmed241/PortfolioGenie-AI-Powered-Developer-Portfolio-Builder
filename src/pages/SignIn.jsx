@@ -24,7 +24,7 @@ function friendly(err, mode, signupMode, roleCount) {
   if (code.toLowerCase() === 'forbidden' || (err && err.status === 403)) {
     if (mode === 'signup') {
       return signupMode === 'invite'
-        ? 'The server refused to create the account (code forbidden) because new accounts are closed on this PortfolioGenie — a setting only the app owner can change. If you are the owner: tap “App owner sign-in” below and sign in once, which opens sign-ups automatically, then come back. Anyone else: ask the owner to open sign-ups, or to create a login for you from Manage people.'
+        ? 'The server refused to create the account (code forbidden) because new accounts are closed on this PortfolioGenie — a setting only the app owner can change. Ask the owner to open sign-ups, or to create a login for you from Manage people.'
         : roleCount === 0
           ? 'Sign-ups are switched on, but no account role is declared on this app, so the server has nowhere to put a new account and refuses it (code forbidden). Only the app owner can repair that: sign in as owner and press “Open sign-ups” below. Anyone else: ask the owner to do that once.'
           : 'The server refused to create the account (code forbidden). Sign-ups on this app are open, so the most likely cause is that the username is already taken. Try a different username — or, if it still refuses, ask the owner to check Manage people.'
@@ -199,22 +199,6 @@ export default function SignIn() {
       else setError('Sign-ups are set to open, but the account role could not be declared, so creates would still be refused. Open Manage people from the Dashboard and set “Who can sign up” there.')
     } finally {
       setFixing(false)
-    }
-  }
-
-  async function ownerSignIn() {
-    setBusy(true)
-    setError('')
-    try {
-      const user = await auth.signIn()
-      if (user) {
-        clearDestination()
-        navigate(next, { replace: true })
-      }
-    } catch {
-      setError('The owner sign-in window could not open here. Try it on the published app in a normal browser tab.')
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -476,17 +460,6 @@ export default function SignIn() {
           </p>
         </div>
 
-        <div className="mt-5 text-center">
-          <button
-            type="button"
-            onClick={ownerSignIn}
-            disabled={busy}
-            className="inline-flex items-center gap-1.5 text-[11.5px] muted underline transition hover:opacity-80 disabled:opacity-50"
-          >
-            {busy && <Loader2 size={12} className="animate-spin" />} App owner sign-in
-          </button>
-          <p className="text-[11px] muted mt-1 opacity-80">For the person who owns this PortfolioGenie app.</p>
-        </div>
 
         <p className="text-center text-[12px] muted mt-6">
           <Link to="/templates" className="font-semibold underline" style={{ color: 'rgb(var(--color-primary))' }}>
