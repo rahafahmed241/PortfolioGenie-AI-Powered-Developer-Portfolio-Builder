@@ -61,8 +61,10 @@ export default function BrandingStep({ draft, update }) {
       setOptions((prev) => [url, ...prev].slice(0, 4))
     } catch (e) {
       setError(
-        e?.code === 'QUOTA_EXCEEDED'
-          ? 'The daily AI allowance is used up. You can still upload your own logo.'
+        e?.code === 'IMAGE_MODEL_UNAVAILABLE'
+          ? 'AI logo design is not switched on for this site yet. Upload your own logo, or keep your initial in your colours.'
+          : e?.code === 'QUOTA_EXCEEDED'
+          ? 'The AI usage limit was reached for now. Wait a minute, or upload your own logo.'
           : 'The logo did not come back. Try again, or upload your own file.',
       )
     } finally {
@@ -129,7 +131,7 @@ export default function BrandingStep({ draft, update }) {
           </span>
           <div>
             <h3 className="font-semibold text-[15px] leading-tight">Or have the genie design one</h3>
-            <p className="text-[12px] muted mt-0.5">Generated in your palette. Each generation costs one AI credit.</p>
+            <p className="text-[12px] muted mt-0.5">Generated in your palette.</p>
           </div>
         </div>
 
