@@ -7,7 +7,9 @@ import { randomUUID } from 'node:crypto'
 import { admin, body, fail, send, httpError, onlyPost, rateLimit, clientIp, publicUrl, FILES_BUCKET, caller } from './_lib.js'
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models'
-const TEXT_MODELS = [process.env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-3.5-flash', 'gemini-2.5-flash'].filter(Boolean)
+const TEXT_MODELS = [process.env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'].filter(Boolean)
+// The builder's assistant answers short requests: the lighter model is quicker and less busy.
+const CHAT_MODELS = [process.env.GEMINI_CHAT_MODEL, 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.5-flash'].filter(Boolean)
 const IMAGE_MODELS = [process.env.GEMINI_IMAGE_MODEL, 'gemini-3.1-flash-image', 'gemini-2.5-flash-image'].filter(Boolean)
 const MAX_FILE_BYTES = 20 * 1024 * 1024
 
@@ -65,7 +67,8 @@ async function callGemini(models, payload) {
       const json = await r.json().catch(() => ({}))
       if (r.ok) return json
       const msg = (json.error && json.error.message) || `AI error ${r.status}`
-      if (r.status === 404) { last = httpError(502, 'PROVIDER_ERROR', msg); break } // model name not offered: try the next
+      // Model name not offered, or retired for this key: try the next one.
+      if (r.status === 404 || /no longer available|not found|is not supported|deprecated/i.test(msg)) { last = httpError(502, 'PROVIDER_ERROR', msg); break }
       // A free API key has no allowance at all for image models (limit: 0): say so plainly.
       if (r.status === 429 && /limit:\s*0\b/.test(msg)) { last = httpError(403, 'IMAGE_MODEL_UNAVAILABLE', 'This AI model is not included in the current API plan'); break }
       if (r.status === 429) throw httpError(429, 'QUOTA_EXCEEDED', 'The AI usage limit was reached for now — try again in a minute.')
@@ -111,7 +114,7 @@ export default async function handler(req, res) {
         contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.content || '') }] })),
         ...(b.system ? { systemInstruction: { parts: [{ text: String(b.system) }] } } : {}),
       }
-      const parts = partsOf(await callGemini(TEXT_MODELS, payload))
+      const parts = partsOf(await callGemini(CHAT_MODELS, payload))
       return send(res, 200, { text: parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('') })
     }
 
