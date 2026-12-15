@@ -84,7 +84,12 @@ export default function AssistantPanel({ open, onClose, draft, onActions }) {
       }
       const res = await ai.chat({
         system: `${SYSTEM}\n\nCURRENT DRAFT:\n${JSON.stringify(context)}`,
-        messages: next.slice(-12).map((m) => ({ role: m.role, content: m.content })),
+        // The conversation sent to the AI must open with the person, not the greeting.
+        messages: (() => {
+          const recent = next.slice(-12).map((m) => ({ role: m.role, content: m.content }))
+          while (recent.length && recent[0].role !== 'user') recent.shift()
+          return recent
+        })(),
       })
       const parsed = extractJson(res.text)
       const reply = parsed?.reply || res.text
@@ -100,8 +105,10 @@ export default function AssistantPanel({ open, onClose, draft, onActions }) {
     } catch (e) {
       setError(
         e?.code === 'QUOTA_EXCEEDED'
-          ? 'The daily AI allowance is used up — it resets tomorrow.'
-          : 'The assistant did not answer. Try again.',
+          ? 'The AI usage limit was reached for now. Wait a minute, then try again.'
+          : e?.code === 'PROVIDER_UNAVAILABLE'
+            ? 'The AI is very busy right now. Wait a moment, then try again.'
+            : `The assistant did not answer. Try again.${e?.status && e?.message ? ` (${e.message})` : ''}`,
       )
     } finally {
       setBusy(false)
