@@ -45,37 +45,51 @@ function parseJson(text) {
   return null
 }
 
+// More than one key may be set (GEMINI_API_KEY, GEMINI_API_KEY_2, GEMINI_API_KEY_3).
+// Free quotas are counted per Google project, so a key from a second project adds room.
+function geminiKeys() {
+  return [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_2, process.env.GEMINI_API_KEY_3]
+    .map((k) => String(k || '').trim())
+    .filter(Boolean)
+}
+
 async function callGemini(models, payload) {
-  const key = process.env.GEMINI_API_KEY
-  if (!key) throw httpError(503, 'AI_NOT_CONFIGURED', 'The AI is not set up yet: add GEMINI_API_KEY in Vercel → Settings → Environment Variables')
+  const keys = geminiKeys()
+  if (!keys.length) throw httpError(503, 'AI_NOT_CONFIGURED', 'The AI is not set up yet: add GEMINI_API_KEY in Vercel → Settings → Environment Variables')
   let last = null
   for (const model of models) {
-    // A busy model (5xx, "high demand") gets one more try, then the next model is used.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      let r
-      try {
-        r = await fetch(`${API}/${encodeURIComponent(model)}:generateContent`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify(payload),
-        })
-      } catch (e) {
-        last = httpError(502, 'PROVIDER_UNAVAILABLE', 'The AI could not be reached')
-        await new Promise((ok) => setTimeout(ok, 1200))
-        continue
+    modelLoop:
+    for (const key of keys) {
+      // A busy model (5xx, "high demand") gets one more try, then the next key or model is used.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        let r
+        try {
+          r = await fetch(`${API}/${encodeURIComponent(model)}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: JSON.stringify(payload),
+          })
+        } catch (e) {
+          last = httpError(502, 'PROVIDER_UNAVAILABLE', 'The AI could not be reached')
+          await new Promise((ok) => setTimeout(ok, 1200))
+          continue
+        }
+        const json = await r.json().catch(() => ({}))
+        if (r.ok) return json
+        const msg = (json.error && json.error.message) || `AI error ${r.status}`
+        // Model name not offered, or retired for this key: try the next model.
+        if (r.status === 404 || /no longer available|not found|is not supported|deprecated/i.test(msg)) { last = httpError(502, 'PROVIDER_ERROR', msg); break modelLoop }
+        // A free API key has no allowance at all for image models (limit: 0): say so plainly.
+        if (r.status === 429 && /limit:\s*0\b/.test(msg)) { last = httpError(403, 'IMAGE_MODEL_UNAVAILABLE', 'This AI model is not included in the current API plan'); break }
+        // This key's allowance for this model is used up: the next key, then the next model.
+        if (r.status === 429) { if (!last || last.code !== 'IMAGE_MODEL_UNAVAILABLE') last = httpError(429, 'QUOTA_EXCEEDED', 'The AI usage limit was reached for now — try again in a minute.'); break }
+        // A key that is wrong or expired: try the next key instead of stopping.
+        if ((r.status === 400 || r.status === 401) && /api key|api_key|credential|unauthenticated/i.test(msg)) { last = httpError(502, 'PROVIDER_ERROR', `The AI key was refused: ${msg}`); break }
+        if (r.status === 400) throw httpError(400, 'BAD_REQUEST', msg)
+        if (r.status === 403) { last = httpError(502, 'PROVIDER_ERROR', `The AI key was refused: ${msg}`); break }
+        last = httpError(502, 'PROVIDER_UNAVAILABLE', msg)
+        if (attempt === 0) await new Promise((ok) => setTimeout(ok, 1500))
       }
-      const json = await r.json().catch(() => ({}))
-      if (r.ok) return json
-      const msg = (json.error && json.error.message) || `AI error ${r.status}`
-      // Model name not offered, or retired for this key: try the next one.
-      if (r.status === 404 || /no longer available|not found|is not supported|deprecated/i.test(msg)) { last = httpError(502, 'PROVIDER_ERROR', msg); break }
-      // A free API key has no allowance at all for image models (limit: 0): say so plainly.
-      if (r.status === 429 && /limit:\s*0\b/.test(msg)) { last = httpError(403, 'IMAGE_MODEL_UNAVAILABLE', 'This AI model is not included in the current API plan'); break }
-      if (r.status === 429) throw httpError(429, 'QUOTA_EXCEEDED', 'The AI usage limit was reached for now — try again in a minute.')
-      if (r.status === 400) throw httpError(400, 'BAD_REQUEST', msg)
-      if (r.status === 403) throw httpError(502, 'PROVIDER_ERROR', `The AI key was refused: ${msg}`)
-      last = httpError(502, 'PROVIDER_UNAVAILABLE', msg)
-      if (attempt === 0) await new Promise((ok) => setTimeout(ok, 1500))
     }
   }
   throw last || httpError(502, 'PROVIDER_ERROR', 'No AI model answered')
