@@ -71,7 +71,7 @@ export default function OwnerAccountCard() {
               ? ` — anyone can create a PortfolioGenie account with a username and password${roles.length ? ` (role: ${roles.join(', ')})` : ''}.`
               : ' — while closed, every "create account" attempt is refused with code forbidden, and only you can create logins from the people panel.'}
           {mode !== null && open && !roles.length && ' One thing is missing: no account role is declared, so sign-ups are still refused — press "Open sign-ups" to repair it.'}
-          {' '}Reset a forgotten password, add a teammate or remove someone there.
+          {' '}Reset a forgotten password, add an account or disable someone there.
         </p>
       </div>
       <div className="flex flex-wrap gap-2 shrink-0">

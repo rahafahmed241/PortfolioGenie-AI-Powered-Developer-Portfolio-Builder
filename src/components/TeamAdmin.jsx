@@ -375,7 +375,7 @@ function defaultLabels(lang) {
   if (lang === 'es') return LABELS_ES
   return lang === 'ar'
     ? {
-        title: 'الفريق',
+        title: 'إدارة الحسابات',
         subtitle: 'إدارة من يمكنه تسجيل الدخول وما يمكنه فعله.',
         close: 'إغلاق',
         deniedTitle: 'ليست لديك صلاحية إدارة الفريق.',
@@ -516,7 +516,7 @@ function defaultLabels(lang) {
         importIntroPeoplePin: 'ارفع جدول بيانات (‎.csv أو ‎.xlsx)، وحدد العمود الذي يحوي اسم المستخدم، وأنشئ جميع الحسابات دفعة واحدة. تُولَّد الأرقام السرية لتسليمها.',
       }
     : {
-        title: 'Team',
+        title: 'Manage people',
         subtitle: 'Manage who can sign in and what they can do.',
         close: 'Close',
         deniedTitle: 'You don’t have access to team management.',
@@ -842,8 +842,9 @@ export default function TeamAdmin({ onClose, roles, userRoles, labels = {} }) {
           if (c?.signup && typeof c.signup.signup === 'string') {
             setSignupCfg({ signup: c.signup.signup, signupRoles: Array.isArray(c.signup.signupRoles) ? c.signup.signupRoles : [], defaultRole: c.signup.defaultRole || 'member' })
           }
-          setLists({ team: okTeam, users: okUsers })
-          setTab(okTeam ? 'team' : 'users')
+          // One admin (the owner) and one list of people: no Team list.
+          setLists({ team: false, users: okUsers || okTeam })
+          setTab('users')
         }
         setState('ready')
       })
@@ -1612,7 +1613,7 @@ const keptHandle = (raw, isPhone) => (isPhone ? foldTypedDigits(raw).replace(/[^
 
 function AddTab({ roleOptions, list, seats = null, pin, loginName, onAdded, L }) {
   const isPhone = loginName === 'phone'
-  const [method, setMethod] = useState('link') // link | password
+  const [method, setMethod] = useState('password') // password | import
   const [invites, setInvites] = useState(null)
   const [handle, setHandle] = useState('')
   const [name, setName] = useState('')
@@ -1688,15 +1689,12 @@ function AddTab({ roleOptions, list, seats = null, pin, loginName, onAdded, L })
       {target && (
         <Segmented
           ariaLabel={L.tabAdd} value={method} onChange={(m) => { setMethod(m); setCreated(null) }}
-          options={[{ value: 'link', label: L.methodLink }, { value: 'password', label: L.methodPassword }, { value: 'import', label: L.methodImport }]}
+          options={[{ value: 'password', label: L.methodPassword }, { value: 'import', label: L.methodImport }]}
         />
       )}
       <div className={`p-4 ${CARD}`}>
         {!target && (
         <div className="mb-3 flex gap-1 overflow-x-auto rounded-full bg-stone-100 p-1 text-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <MethodButton active={method === 'link'} onClick={() => { setMethod('link'); setCreated(null) }} icon={Link2}>
-            {L.methodLink}
-          </MethodButton>
           <MethodButton active={method === 'password'} onClick={() => { setMethod('password'); setCreated(null) }} icon={KeyRound}>
             {L.methodPassword}
           </MethodButton>
@@ -1820,9 +1818,7 @@ function AddTab({ roleOptions, list, seats = null, pin, loginName, onAdded, L })
         )}
       </div>
 
-      {!invites ? <Spinner /> : invites.length === 0 ? (
-        <Empty>{L.invitesEmpty}</Empty>
-      ) : (
+      {!invites || invites.length === 0 ? null : (
         <div className={`divide-y divide-stone-100 ${CARD}`}>
           {invites.map((inv) => (
             <div key={inv.code} className="flex items-center gap-3 p-3.5 text-sm">
@@ -2035,7 +2031,6 @@ function SignUpTab({ lists, loginCfg, onLoginChanged, signupCfg, onSignupChanged
             options={[
               { value: 'anyone', label: L.signupAnyone },
               { value: 'approval', label: L.signupApproval },
-              { value: 'invite', label: L.signupInvite },
             ]}
           />
           {declared.length > 1 && signupCfg.signup !== 'invite' && (
