@@ -7,7 +7,9 @@ import { randomUUID } from 'node:crypto'
 import { admin, body, fail, send, httpError, onlyPost, rateLimit, clientIp, publicUrl, FILES_BUCKET, caller } from './_lib.js'
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models'
-const TEXT_MODELS = [process.env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'].filter(Boolean)
+// Lite models first: they answer in seconds, so a request finishes well inside the
+// server's time limit even when a model is busy and the next one is tried.
+const TEXT_MODELS = [process.env.GEMINI_MODEL, 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.5-flash'].filter(Boolean)
 // The builder's assistant answers short requests: the lighter model is quicker and less busy.
 const CHAT_MODELS = [process.env.GEMINI_CHAT_MODEL, 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.5-flash'].filter(Boolean)
 const IMAGE_MODELS = [process.env.GEMINI_IMAGE_MODEL, 'gemini-3.1-flash-image', 'gemini-2.5-flash-image'].filter(Boolean)
@@ -53,7 +55,12 @@ function geminiKeys() {
     .filter(Boolean)
 }
 
+// The whole AI request must end before Vercel stops the function (about a minute).
+const BUDGET_MS = 52_000
+
 async function callGemini(models, payload) {
+  const started = Date.now()
+  const left = () => BUDGET_MS - (Date.now() - started)
   const keys = geminiKeys()
   if (!keys.length) throw httpError(503, 'AI_NOT_CONFIGURED', 'The AI is not set up yet: add GEMINI_API_KEY in Vercel → Settings → Environment Variables')
   let last = null
@@ -62,18 +69,26 @@ async function callGemini(models, payload) {
     for (const key of keys) {
       // A busy model (5xx, "high demand") gets one more try, then the next key or model is used.
       for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (left() < 4000) throw last || httpError(504, 'TIMEOUT', 'The AI took too long to answer')
         let r
+        const ctrl = new AbortController()
+        const timer = setTimeout(() => ctrl.abort(), Math.max(3000, Math.min(30_000, left() - 1500)))
         try {
           r = await fetch(`${API}/${encodeURIComponent(model)}:generateContent`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
             body: JSON.stringify(payload),
+            signal: ctrl.signal,
           })
         } catch (e) {
+          clearTimeout(timer)
+          // One slow model: move on to the next while there is time, else give up cleanly.
+          if (e && e.name === 'AbortError') { last = httpError(504, 'TIMEOUT', 'The AI took too long to answer'); break modelLoop }
           last = httpError(502, 'PROVIDER_UNAVAILABLE', 'The AI could not be reached')
           await new Promise((ok) => setTimeout(ok, 1200))
           continue
         }
+        clearTimeout(timer)
         const json = await r.json().catch(() => ({}))
         if (r.ok) return json
         const msg = (json.error && json.error.message) || `AI error ${r.status}`
