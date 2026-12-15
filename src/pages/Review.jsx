@@ -217,6 +217,9 @@ export default function Review() {
     let kind = mode === 'pdf' ? 'pdf' : 'text'
     if (mode === 'pdf') {
       if (!pdf) return setError('Choose a PDF first.')
+      if (pdf.size > 20 * 1024 * 1024) {
+        return setError(`This PDF is ${(pdf.size / 1024 / 1024).toFixed(1)} MB — the limit is 20 MB. Export a smaller PDF (fewer or compressed images), or score the website link instead.`)
+      }
     } else if (mode === 'url') {
       if (!url.trim() && !text.trim()) return setError('Paste your website link first.')
     } else if (!text.trim()) {
@@ -291,8 +294,14 @@ export default function Review() {
     } catch (e) {
       setError(
         e?.code === 'QUOTA_EXCEEDED'
-          ? 'The daily AI allowance for this device is used up. It resets tomorrow.'
-          : 'The analysis did not come back. Try again, or paste a shorter excerpt.',
+          ? 'The AI usage limit was reached for now. Wait a minute, then try again.'
+          : e?.code === 'PAYLOAD_TOO_LARGE'
+            ? 'This file is larger than 20 MB. Export a smaller PDF, or score the website link instead.'
+            : e?.code === 'PROVIDER_UNAVAILABLE'
+              ? 'The AI is very busy right now. Wait a moment, then press Score again.'
+            : e?.code === 'TIMEOUT'
+              ? 'The analysis took too long. Try again, or paste a shorter excerpt.'
+              : `The analysis did not come back. Try again, or paste a shorter excerpt.${e?.status && e?.message ? ` (${e.message})` : ''}`,
       )
     } finally {
       setBusy(false)
@@ -388,7 +397,7 @@ Return JSON:
       navigate('/build?fix=1')
     } catch (e) {
       toast(
-        e?.code === 'QUOTA_EXCEEDED' ? 'No AI credits left for today.' : 'That import failed. Try again in a moment.',
+        e?.code === 'QUOTA_EXCEEDED' ? 'The AI usage limit was reached for now. Wait a minute, then try again.' : 'That import failed. Try again in a moment.',
         'error',
       )
     } finally {
@@ -529,7 +538,7 @@ Return JSON:
             {busy && <span className="text-[12px] muted flex items-center gap-1.5"><Spinner size={13} />{stage}</span>}
           </div>
           <p className="text-[11.5px] muted mt-3 leading-relaxed">
-            One AI credit per analysis. The text you submit is only used for this score.
+            What you submit is only used to calculate this score.
           </p>
 
           {lastSaved && (
