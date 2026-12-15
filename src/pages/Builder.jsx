@@ -70,6 +70,11 @@ function draftFromRow(row) {
   }
 }
 
+/** The words and look of a draft, as a brand-new portfolio: no row, link or publish state. */
+function asNewPortfolio(d) {
+  return { ...d, id: undefined, slug: null, published: false, listed: false }
+}
+
 export default function Builder() {
   const { id } = useParams()
   const [params] = useSearchParams()
@@ -176,7 +181,7 @@ export default function Builder() {
               const raw = localStorage.getItem(DRAFT_KEY)
               if (raw) {
                 const parsed = JSON.parse(raw)
-                if (parsed?.data && hasContent(parsed.data)) existing = draftFromRow(parsed)
+                if (parsed?.data && hasContent(parsed.data)) existing = asNewPortfolio(draftFromRow(parsed))
               }
             } catch {
               existing = null
@@ -210,7 +215,7 @@ export default function Builder() {
             const raw = localStorage.getItem(DRAFT_KEY)
             if (raw) {
               const parsed = JSON.parse(raw)
-              if (parsed?.data && hasContent(parsed.data)) existingPdf = draftFromRow(parsed)
+              if (parsed?.data && hasContent(parsed.data)) existingPdf = asNewPortfolio(draftFromRow(parsed))
             }
           } catch {
             existingPdf = null
@@ -228,7 +233,9 @@ export default function Builder() {
           const raw = localStorage.getItem(DRAFT_KEY)
           if (raw) {
             const parsed = JSON.parse(raw)
-            if (parsed?.data) setState({ draft: alignWebTypeToLayout(draftFromRow(parsed)), past: [], future: [] })
+            // A draft already saved to the account lives in the dashboard; "new" starts blank.
+            // Only unsaved work in this browser is picked up again.
+            if (parsed?.data && !parsed.id) setState({ draft: alignWebTypeToLayout(draftFromRow(parsed)), past: [], future: [] })
           }
         }
         if (params.get('fix')) {
