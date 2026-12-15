@@ -48,19 +48,32 @@ async function callGemini(models, payload) {
   if (!key) throw httpError(503, 'AI_NOT_CONFIGURED', 'The AI is not set up yet: add GEMINI_API_KEY in Vercel → Settings → Environment Variables')
   let last = null
   for (const model of models) {
-    const r = await fetch(`${API}/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(payload),
-    })
-    const json = await r.json().catch(() => ({}))
-    if (r.ok) return json
-    const msg = (json.error && json.error.message) || `AI error ${r.status}`
-    if (r.status === 404) { last = httpError(502, 'PROVIDER_ERROR', msg); continue } // model name not offered: try the next
-    if (r.status === 429) throw httpError(429, 'QUOTA_EXCEEDED', 'The AI usage limit was reached for now — try again in a minute.')
-    if (r.status === 400) throw httpError(400, 'BAD_REQUEST', msg)
-    if (r.status === 403) throw httpError(502, 'PROVIDER_ERROR', `The AI key was refused: ${msg}`)
-    throw httpError(502, 'PROVIDER_UNAVAILABLE', msg)
+    // A busy model (5xx, "high demand") gets one more try, then the next model is used.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let r
+      try {
+        r = await fetch(`${API}/${encodeURIComponent(model)}:generateContent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify(payload),
+        })
+      } catch (e) {
+        last = httpError(502, 'PROVIDER_UNAVAILABLE', 'The AI could not be reached')
+        await new Promise((ok) => setTimeout(ok, 1200))
+        continue
+      }
+      const json = await r.json().catch(() => ({}))
+      if (r.ok) return json
+      const msg = (json.error && json.error.message) || `AI error ${r.status}`
+      if (r.status === 404) { last = httpError(502, 'PROVIDER_ERROR', msg); break } // model name not offered: try the next
+      // A free API key has no allowance at all for image models (limit: 0): say so plainly.
+      if (r.status === 429 && /limit:\s*0\b/.test(msg)) { last = httpError(403, 'IMAGE_MODEL_UNAVAILABLE', 'This AI model is not included in the current API plan'); break }
+      if (r.status === 429) throw httpError(429, 'QUOTA_EXCEEDED', 'The AI usage limit was reached for now — try again in a minute.')
+      if (r.status === 400) throw httpError(400, 'BAD_REQUEST', msg)
+      if (r.status === 403) throw httpError(502, 'PROVIDER_ERROR', `The AI key was refused: ${msg}`)
+      last = httpError(502, 'PROVIDER_UNAVAILABLE', msg)
+      if (attempt === 0) await new Promise((ok) => setTimeout(ok, 1500))
+    }
   }
   throw last || httpError(502, 'PROVIDER_ERROR', 'No AI model answered')
 }
